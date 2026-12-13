@@ -165,13 +165,13 @@ Each page's header names the file the numbers refer to.
 
 #### Making both review copies at once
 
-PAM's README has a ready-made command, `pam_review`, that checks a PAM project is up to date, makes this review PDF from the project's script, renders the film and makes the review video, in that order: see [Render a film with its review copies](https://github.com/wdjoyner/pam#render-a-film-with-its-review-copies). Once it is set up, one line does everything:
+PAM has a ready-made script, `pam-review`, that checks a PAM project is up to date, makes this review PDF from the project's script, renders the film and makes the review video, in that order: see [Render a film with its review copies](https://github.com/wdjoyner/pam#render-a-film-with-its-review-copies). From PAM's folder, one line does everything:
 
 ```bash
-pam_review balak-balaam The_Donkey_and_Balaam "The Donkey and Balaam"
+./pam-review balak-balaam The_Donkey_and_Balaam "The Donkey and Balaam"
 ```
 
-It needs a copy of this repository and a copy of PAM, and is the surest way to keep the PDF and the video in step, because it stops if the script has changed since the film's scenes were compiled.
+It needs a copy of this repository and a copy of PAM. It finds this repository by itself when the two folders are side by side (`~/Projects/pam` and `~/Projects/fountain2latex`, say); otherwise add `--f2l ~/path/to/fountain2latex`. It is the surest way to keep the PDF and the video in step, because it stops if the script has changed since the film's scenes were compiled.
 
 ---
 
