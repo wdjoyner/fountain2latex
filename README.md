@@ -163,6 +163,16 @@ Less common cases: a note that does not print and has no blank line above the ne
 
 Each page's header names the file the numbers refer to.
 
+#### Making both review copies at once
+
+PAM's README has a ready-made command, `pam_review`, that checks a PAM project is up to date, makes this review PDF from the project's script, renders the film and makes the review video, in that order: see [Render a film with its review copies](https://github.com/wdjoyner/pam#render-a-film-with-its-review-copies). Once it is set up, one line does everything:
+
+```bash
+pam_review balak-balaam The_Donkey_and_Balaam "The Donkey and Balaam"
+```
+
+It needs a copy of this repository and a copy of PAM, and is the surest way to keep the PDF and the video in step, because it stops if the script has changed since the film's scenes were compiled.
+
 ---
 
 ## Fountain syntax supported
