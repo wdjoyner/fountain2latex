@@ -269,24 +269,33 @@ Section headings (lines starting with `#`) are structural annotations used in wr
 
 ## Formatting defaults
 
-This package follows the US film-industry standard for screenplays: **12pt Courier on US Letter paper (8.5in × 11in)**, with the margins below. The generated `.tex` file compiles with plain `pdflatex`; no XeLaTeX, LuaLaTeX, or special fonts are needed.
+This package follows the US film-industry standard for screenplays: **12pt Courier on US Letter paper (8.5in × 11in)**, single spaced, with the margins and indents below. The generated `.tex` file compiles with plain `pdflatex`; no XeLaTeX, LuaLaTeX, or special fonts are needed.
 
-| Element | Formatting |
-|---------|-----------|
-| Paper | US Letter, 8.5in × 11in |
-| Page margins | 1.5in left, 0.5in right, 1in top/bottom |
-| Font | Courier 12pt |
-| Scene headings | Bold, full text width |
-| Action | Full text width, ragged right |
-| Character cues | ~2.5in from left margin, not bolded |
-| Dialogue | Indented 1in from left margin |
-| Parentheticals | Indented 1.75in from left margin |
-| Transitions | Flush right |
-| Page numbers | Upper right |
+Distances in the right-hand column are from the left edge of the paper.
+
+| Element | Formatting | From the left edge |
+|---------|-----------|--------------------|
+| Paper | US Letter, 8.5in × 11in | |
+| Page margins | 1.5in left, 1in right, 1in top and bottom | |
+| Font | Courier 12pt, ten characters to the inch | |
+| Line spacing | 12pt, six lines to the inch, 54 lines to a full page | |
+| Scene headings | Bold, two blank lines above | 1.5in to 7.5in |
+| Action | Ragged right, 60 characters wide | 1.5in to 7.5in |
+| Character cues | Not bolded | 3.7in |
+| Dialogue | 35 characters wide | 2.5in to 6in |
+| Parentheticals | 24 characters wide; a second line starts under the first letter | 3.1in to 5.5in |
+| Transitions | Flush right | ends at 7.5in |
+| Page numbers | Upper right | ends at 7.5in |
+
+One blank line separates one element from the next (two above a scene heading). There is no blank line between a character cue, its parenthetical and its speech.
+
+The left margin is wider than the right on purpose: the extra half inch is where a printed script is punched and bound.
+
+Three small things differ from the strictest form of the standard: scene headings are bold, the page number is set in a smaller size, and page 1 carries a number.
 
 ### Page breaks
 
-A scene heading, a character cue and a parenthetical always stay on the same page as the text that follows them. A paragraph (an action paragraph or a speech) is never split across two pages; if it does not fit at the foot of a page, the whole paragraph moves to the next one. Long speeches are not continued with (MORE) and (CONT'D).
+A scene heading, a character cue and a parenthetical always stay on the same page as the text that follows them. A paragraph (an action paragraph or a speech) is not split across two pages; if it does not fit at the foot of a page, the whole paragraph moves to the next one. Only a paragraph longer than a page is split. Long speeches are not continued with (MORE) and (CONT'D).
 
 ---
 
@@ -306,7 +315,11 @@ Key macros:
 \newcommand{\Centered}[1]{...}    % Centered text
 ```
 
-All spacing is controlled by explicit `\vspace` values within these macros — there is no `parskip` magic. To adjust spacing, change the relevant `\vspace` value directly. For example, to increase space before each character block, change `\vspace{8pt}` in `\Character`. To adjust the dialogue column width, change the `\hspace` indent and the `\parbox` width in `\Dialogue` together — they must be consistent to keep the right edge aligned.
+**Vertical spacing.** Every line sits on a 12pt grid, and the space above an element is a whole number of blank lines: `\vspace{\BlankLine}` at the top of `\Action`, `\Character`, `\Centered` and `\Trans`, and `\vspace{2\BlankLine}` at the top of `\Scene`. There is no `parskip` magic. For one blank line above scene headings instead of two, change `2\BlankLine` to `\BlankLine` in `\Scene`. The line spacing itself is the `12pt` in the redefinition of `\normalsize`, under "Line grid"; keep `\BlankLine` equal to it.
+
+**Indents.** Every element is set by one helper macro, `\ScreenBlock{left indent}{right indent}{text}`, as an ordinary paragraph. Both indents are measured from the text area, which is 6in wide and starts 1.5in from the left edge of the paper. Dialogue, for instance, is `\ScreenBlock{1in}{1.5in}{#1}`: it starts 1in in and stops 1.5in short of the right margin, which leaves 3.5in. To move or widen a column, change those two numbers.
+
+**Page margins.** These are in the `geometry` line near the top of the preamble.
 
 ---
 

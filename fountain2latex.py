@@ -5,7 +5,8 @@ fountain2latex.py
 Fountain → LaTeX converter using screenplain as the parser.
 
 Output follows the US film-industry screenplay standard: 12pt Courier on
-US Letter paper, compiled with plain pdflatex.
+US Letter paper, single spaced (six lines to the inch), 1.5in left margin
+and 1in on the other three sides, compiled with plain pdflatex.
 
 Install dependency:
     pip install screenplain
@@ -29,8 +30,9 @@ of LaTeX; they need only the standard library, not screenplain:
     python fountain2latex.py input.fountain --strip-pam        # drop PAM annotations only
     python fountain2latex.py input.fountain --strip-comments   # drop every note and boneyard
 
-Known limits: a paragraph is never split across two pages, and a long
-speech is not continued with (MORE) / (CONT'D). A character cue, a
+Known limits: a paragraph is not split across two pages unless it is
+longer than a page, and a long speech is not continued with (MORE) /
+(CONT'D). A character cue, a
 parenthetical and a scene heading do stay with the text that follows them.
 
 written March 2026 - claude (mostly) and wdj (for sneaky latex spacing)
@@ -340,7 +342,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
 \usepackage{courier}
-\usepackage[top=1in, bottom=1in, left=1.5in, right=0.5in]{geometry}
+\usepackage[top=1in, bottom=1in, left=1.5in, right=1in]{geometry}
 \usepackage{fancyhdr}
 \usepackage{multicol}
 
@@ -354,75 +356,116 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 %% ---- Font: Courier throughout ----
 \renewcommand{\familydefault}{\ttdefault}
 
+%% ---- Line grid ----
+% A screenplay page is single-spaced 12pt Courier: six lines and ten
+% characters to the inch. LaTeX's own 12pt size sets lines 14.5pt apart,
+% so the line spacing is set to 12pt here. Elements are separated by whole
+% blank lines; \BlankLine is the height of one.
+\makeatletter
+\renewcommand{\normalsize}{%
+  \@setfontsize\normalsize{12pt}{12pt}%
+  \let\@listi\@listI
+}
+\makeatother
+\normalsize
+\setlength{\parskip}{0pt}
+\newlength{\BlankLine}
+\setlength{\BlankLine}{12pt}
+
 %% ---- Screenplay macros ----
+% Indents are measured from the left margin, which is 1.5in from the edge
+% of the page; the text area is 6in wide.
+
+% One block of screenplay text: #1 = left indent, #2 = right indent,
+% #3 = the text. It is an ordinary paragraph, not a \parbox, so every line
+% sits on the line grid, whatever the length of the block.
+% \interlinepenalty keeps a block on one page (a block longer than a page
+% is still split).
+\newcommand{\ScreenBlock}[3]{%
+  \par
+  \begingroup
+    \raggedright
+    \leftskip=#1\relax
+    \advance\rightskip by #2\relax
+    \interlinepenalty=9999
+    \noindent #3\par
+  \endgroup
+}
 
 % \nobreak after a scene heading, a character cue and a parenthetical keeps
 % each on the same page as the text that follows it.
 
-% Scene heading
+% Scene heading: two blank lines above. (The blank line below it, like the
+% one below every element, is the one the next element puts above itself.)
 \newcommand{\Scene}[1]{%
-  \vspace{12pt}%
-  \noindent\textbf{#1}\par%
-  \nobreak\vspace{4pt}%
+  \vspace{2\BlankLine}%
+  \ScreenBlock{0pt}{0pt}{\textbf{#1}}%
+  \nobreak
 }
 
-% Action paragraph
+% Action paragraph: the full 6in.
 \newcommand{\Action}[1]{%
-  \vspace{4pt}%
-  \noindent\parbox{\textwidth}{\raggedright #1}\par%
+  \vspace{\BlankLine}%
+  \ScreenBlock{0pt}{0pt}{#1}%
 }
 
 % Centered action
 \newcommand{\Centered}[1]{%
-  \vspace{4pt}%
-  \begin{center}#1\end{center}%
+  \vspace{\BlankLine}%
+  \par
+  \begingroup
+    \centering
+    \interlinepenalty=9999
+    \noindent #1\par
+  \endgroup
 }
 
-% Character/Paren/Dialogue use explicit vspace only — no parskip package.
+% Character cue: 3.7in from the edge of the page.
 \newcommand{\Character}[1]{%
-  \vspace{8pt}%
-  \noindent\hspace{2.5in}#1\par%
-  \nobreak\vspace{2pt}%
+  \vspace{\BlankLine}%
+  \ScreenBlock{2.2in}{0pt}{#1}%
+  \nobreak
 }
 
+% Dialogue: 2.5in from the edge of the page, 3.5in wide.
 \newcommand{\Dialogue}[1]{%
-  \noindent\hspace{1in}\parbox{\dimexpr\textwidth - 2in}{\raggedright #1}\par%
-  \vspace{6pt}%
+  \ScreenBlock{1in}{1.5in}{#1}%
 }
 
+% Parenthetical: 3.1in from the edge of the page, 2.4in wide. A second line
+% starts under the first letter, not under the bracket (0.6em is the width
+% of one Courier character).
 \newcommand{\Paren}[1]{%
-  \vspace{-2pt}%
-  \noindent\hspace{1.75in}(#1)\par%
-  \nobreak\vspace{2pt}%
+  \ScreenBlock{\dimexpr 1.6in + 0.6em\relax}{2in}{\hspace*{-0.6em}(#1)}%
+  \nobreak
 }
 
-% Dual dialogue: same elements, with indents sized to a half-page column
-% (inside multicols, \linewidth is the column width). [t] aligns the two
-% columns by their first lines rather than their vertical centers.
+% Dual dialogue: the same elements, with indents sized to a half-page
+% column (inside multicols the line width is the column width).
 \setlength{\columnsep}{0.3in}
+\setlength{\multicolsep}{0pt}
 \raggedcolumns  % don't stretch the shorter column to match the taller one
+\newenvironment{DualDialog}%
+  {\vspace{\BlankLine}\begin{multicols}{2}}%
+  {\end{multicols}}
 \newcommand{\DualCharacter}[1]{%
-  \vspace{8pt}%
-  \noindent\hspace{0.9in}#1\par%
-  \nobreak\vspace{2pt}%
+  \ScreenBlock{0.8in}{0pt}{#1}%
+  \nobreak
 }
 
 \newcommand{\DualDialogue}[1]{%
-  \noindent\parbox[t]{\linewidth}{\raggedright #1}\par%
-  \vspace{6pt}%
+  \ScreenBlock{0pt}{0pt}{#1}%
 }
 
 \newcommand{\DualParen}[1]{%
-  \vspace{-2pt}%
-  \noindent\hspace{0.5in}\parbox[t]{\dimexpr\linewidth - 0.5in}{\raggedright (#1)}\par%
-  \nobreak\vspace{2pt}%
+  \ScreenBlock{\dimexpr 0.4in + 0.6em\relax}{0pt}{\hspace*{-0.6em}(#1)}%
+  \nobreak
 }
 
 % Transition (flush right)
 \newcommand{\Trans}[1]{%
-  \vspace{6pt}%
+  \vspace{\BlankLine}%
   \noindent\hfill #1\par%
-  \vspace{6pt}%
 }
 """
 
@@ -569,11 +612,11 @@ def _render_dual_dialog(el: DualDialog) -> str:
     left = _render_dialog(el.left, dual=True)
     right = _render_dialog(el.right, dual=True)
     return (
-        r'\begin{multicols}{2}' + '\n'
+        r'\begin{DualDialog}' + '\n'
         + left + '\n'
         + r'\columnbreak' + '\n'
         + right + '\n'
-        + r'\end{multicols}'
+        + r'\end{DualDialog}'
     )
 
 

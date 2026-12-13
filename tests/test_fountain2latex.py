@@ -396,7 +396,7 @@ class LatexTests(unittest.TestCase):
 
     def test_dual_dialogue(self):
         tex = self.convert('CHUBUKOV\nOurs!\nOurs, I say!\n\nLOMOV ^\nMine!\n')
-        self.assertIn(r'\begin{multicols}{2}', tex)
+        self.assertIn(r'\begin{DualDialog}', tex)
         self.assertIn(r'\DualDialogue{Ours!\\Ours, I say!}', tex)
         self.assertIn(r'\DualDialogue{Mine!}', tex)
 
@@ -410,7 +410,10 @@ class LatexTests(unittest.TestCase):
 
     def test_cues_and_headings_keep_with_next(self):
         preamble = f2l.fountain_to_latex('A.\n').split(r'\begin{document}')[0]
-        self.assertEqual(preamble.count(r'\nobreak\vspace'), 5)
+        # \Scene, \Character, \Paren, \DualCharacter and \DualParen end
+        # with \nobreak.
+        import re
+        self.assertEqual(len(re.findall(r'(?m)^\s*\\nobreak\s*$', preamble)), 5)
 
 
 # =============================================================================
@@ -452,6 +455,167 @@ class CompileTests(unittest.TestCase):
                      'BALAAM\nLook over there.\nOn that hill,\n'
                      'build seven altars.\n\n'
                      'CHUBUKOV\nOurs!\nOurs, I say!\n\nLOMOV ^\nMine!\n')
+
+    def line_tops(self, pdf):
+        """[(top of line in points, text of line)] for page 1 of `pdf`."""
+        import html
+        import re
+        xml = subprocess.run(
+            ['pdftotext', '-bbox-layout', '-l', '1', str(pdf), '-'],
+            capture_output=True, text=True).stdout
+        lines = []
+        for m in re.finditer(r'<line [^>]*yMin="([\d.]+)"[^>]*>(.*?)</line>',
+                             xml, re.S):
+            words = re.findall(r'<word[^>]*>(.*?)</word>', m.group(2))
+            lines.append((float(m.group(1)), html.unescape(' '.join(words))))
+        return sorted(lines)
+
+    @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
+    def test_spacing_does_not_depend_on_the_length_of_a_block(self):
+        # The distance from one element to the next must be the same
+        # whether a block has one line or several.
+        long_text = ' '.join(['Many words go on here to fill the lines.'] * 6)
+        pdf = self.compile(
+            'CUEONE\nShort.\n\n'
+            'CUETWO\n' + long_text + '\n\n'
+            'CUETHREE\nShort again.\n\n'
+            'Actone.\n\n'
+            'Acttwo. ' + long_text + '\n\n'
+            'Actthree.\n\n'
+            'Actfour.\n\n'
+            'CUEFOUR\nLast.\n', name='spacing')
+        lines = self.line_tops(pdf)
+        first_words = [text.split()[0].rstrip('.') for _, text in lines]
+
+        def index(word):
+            self.assertEqual(first_words.count(word), 1, word)
+            return first_words.index(word)
+
+        def drop_after(word):
+            """Distance from the line starting with `word` to the next line."""
+            return lines[index(word) + 1][0] - lines[index(word)][0]
+
+        def gap_before(word):
+            """Distance from the line above to the line starting with `word`."""
+            return lines[index(word)][0] - lines[index(word) - 1][0]
+
+        # character cue -> first line of its speech
+        self.assertAlmostEqual(drop_after('CUEONE'), drop_after('CUETWO'), delta=0.3)
+        # end of a speech -> next cue (after a 1-line and a multi-line speech)
+        self.assertAlmostEqual(gap_before('CUETWO'), gap_before('CUETHREE'), delta=0.3)
+        # action paragraph -> action paragraph
+        self.assertAlmostEqual(gap_before('Acttwo'), gap_before('Actthree'), delta=0.3)
+        self.assertAlmostEqual(gap_before('Actthree'), gap_before('Actfour'), delta=0.3)
+        # and a paragraph gap is wider than the line spacing inside one
+        self.assertGreater(gap_before('Actfour'), drop_after('Acttwo') + 2)
+
+    def line_boxes(self, pdf, page=1):
+        """Lines of one page of `pdf`, top to bottom, as dicts with the
+        edges in inches (left, right) and points (top), and the text."""
+        import html
+        import re
+        xml = subprocess.run(
+            ['pdftotext', '-bbox-layout', '-f', str(page), '-l', str(page),
+             str(pdf), '-'], capture_output=True, text=True).stdout
+        boxes = []
+        for m in re.finditer(
+                r'<line xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" '
+                r'yMax="[\d.]+">(.*?)</line>', xml, re.S):
+            words = re.findall(r'<word[^>]*>(.*?)</word>', m.group(4))
+            boxes.append({'top': float(m.group(2)),
+                          'left': float(m.group(1)) / 72,
+                          'right': float(m.group(3)) / 72,
+                          'text': html.unescape(' '.join(words))})
+        return sorted(boxes, key=lambda b: b['top'])
+
+    @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
+    def test_standard_layout(self):
+        # US screenplay format, measured on the page: 1.5in left margin and
+        # 1in right; cue at 3.7in, parenthetical at 3.1in and dialogue from
+        # 2.5in to 6in, all from the left edge of the paper; lines 12pt
+        # apart; one blank line between elements, two above a scene heading.
+        filler = ' '.join(['Plenty of words go here to fill out the lines.'] * 5)
+        pdf = self.compile(
+            'INT. ROOMONE - DAY\n\n'
+            'Actone. ' + filler + '\n\n'
+            'CUEONE\n'
+            '(parenone, with enough words that it has to wrap around)\n'
+            'Dialone. ' + filler + '\n\n'
+            'Acttwo.\n\n'
+            '> CUT TO:\n\n'
+            'INT. ROOMTWO - DAY\n\n'
+            'Actthree.\n', name='layout')
+        page = self.line_boxes(pdf)
+        header, lines = page[0], page[1:]
+        self.assertEqual(header['text'], '1.')
+
+        def index(start):
+            hits = [i for i, b in enumerate(lines) if b['text'].startswith(start)]
+            self.assertEqual(len(hits), 1, start)
+            return hits[0]
+
+        def block(start, stop):
+            return lines[index(start):index(stop)]
+
+        def gap(start):
+            """Points from the line above to the line that starts `start`."""
+            return lines[index(start)]['top'] - lines[index(start) - 1]['top']
+
+        inch = dict(delta=0.03)
+        action = block('Actone', 'CUEONE')
+        paren = block('(parenone', 'Dialone')
+        speech = block('Dialone', 'Acttwo')
+        self.assertGreater(len(action), 2)
+        self.assertGreater(len(paren), 1)
+        self.assertGreater(len(speech), 4)
+
+        # left and right edges
+        self.assertAlmostEqual(lines[index('INT. ROOMONE')]['left'], 1.5, **inch)
+        for b in action:
+            self.assertAlmostEqual(b['left'], 1.5, **inch)
+            self.assertLessEqual(b['right'], 7.5 + 0.01)
+        self.assertGreater(max(b['right'] for b in action), 7.0)
+        self.assertAlmostEqual(lines[index('CUEONE')]['left'], 3.7, **inch)
+        self.assertAlmostEqual(paren[0]['left'], 3.1, **inch)
+        for b in paren[1:]:      # further lines start under the first letter
+            self.assertAlmostEqual(b['left'], 3.2, **inch)
+        self.assertLessEqual(max(b['right'] for b in paren), 5.5 + 0.01)
+        for b in speech:
+            self.assertAlmostEqual(b['left'], 2.5, **inch)
+            self.assertLessEqual(b['right'], 6.0 + 0.01)
+        self.assertGreater(max(b['right'] for b in speech), 5.5)
+        self.assertAlmostEqual(lines[index('CUT TO:')]['right'], 7.5, **inch)
+        self.assertAlmostEqual(header['right'], 7.5, **inch)
+
+        # the line grid: 12pt lines, blank lines between elements
+        line, blank = 12.0, 24.0
+        pt = dict(delta=0.6)
+        for group in (action, paren, speech):
+            for above, below in zip(group, group[1:]):
+                self.assertAlmostEqual(below['top'] - above['top'], line, **pt)
+        self.assertAlmostEqual(gap('Actone'), blank, **pt)      # heading -> action
+        self.assertAlmostEqual(gap('CUEONE'), blank, **pt)      # action -> cue
+        self.assertAlmostEqual(gap('(parenone'), line, **pt)    # cue -> parenthetical
+        self.assertAlmostEqual(gap('Dialone'), line, **pt)      # parenthetical -> speech
+        self.assertAlmostEqual(gap('Acttwo'), blank, **pt)      # speech -> action
+        self.assertAlmostEqual(gap('CUT TO:'), blank, **pt)     # action -> transition
+        self.assertAlmostEqual(gap('INT. ROOMTWO'), 36.0, **pt)  # two blank lines
+        self.assertAlmostEqual(gap('Actthree'), blank, **pt)
+
+    @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
+    def test_fifty_four_lines_to_the_page(self):
+        long_text = ' '.join('Sentence number %d of a very long paragraph.' % i
+                             for i in range(150))
+        pdf = self.compile(long_text + '\n', name='full')
+        lines = self.line_boxes(pdf)[1:]
+        self.assertEqual(len(lines), 54)
+        self.assertAlmostEqual(lines[0]['top'] / 72, 1.09, delta=0.05)
+        self.assertLess(lines[-1]['top'] / 72, 9.92)    # baseline within 10in
+
+    def test_block_longer_than_a_page_is_split(self):
+        long_text = ' '.join('Sentence number %d of a very long paragraph.' % i
+                             for i in range(150))
+        self.compile('Short.\n\n' + long_text + '\n\nALICE\n' + long_text + '\n')
 
     @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
     def test_no_cue_or_heading_left_at_the_foot_of_a_page(self):
