@@ -76,6 +76,7 @@ directory that holds the `.tex` file.
 | `--no-title-page` | Leave out the title page |
 | `--scene-numbers` | Print scene numbers (`#12#` in the heading) |
 | `--debug-ast` | Print the parsed elements and exit; no file is written |
+| `--markers` | Write a review copy, `script_review.tex`: the same pages, with Fountain line numbers, scene and shot numbers and beat ids in the left margin |
 | `--strip-pam` | Write Fountain with PAM annotations removed; no LaTeX |
 | `--strip-comments` | Write Fountain with all notes and boneyards removed; no LaTeX |
 | `--pam-tag KEY` | With `--strip-pam`: one more annotation key to remove (repeatable) |
@@ -119,6 +120,27 @@ Use `-o FILE` for another name, or `-o -` to write to standard output. The
 annotated file remains the master copy: make changes there, and generate
 the clean copy, the LaTeX and the PDF from it. Dialogue, action, sections,
 synopses, the title page and page breaks are not altered.
+
+### Review copy, to read beside a PAM review video
+
+The slate of a PAM review video names where the film is in the script, for
+example `Scene 3 · shot 04 · s02_climbs_steps · line 223`. To get a PDF in
+which that can be found:
+
+```bash
+python3 fountain2latex.py script.fountain --markers   # writes script_review.tex
+pdflatex -interaction=nonstopmode -halt-on-error script_review.tex
+pdflatex -interaction=nonstopmode -halt-on-error script_review.tex
+```
+
+The pages are the same as the ordinary PDF's, word for word and break for
+break. In the left margin, in small gray type, each line has its line
+number in the `.fountain` file, and beside it "Scene n" at a scene heading,
+"shot nn" where a `[[ CAMERA: ... ]]` note sits (in the blank line above
+the next printed line), and the id of any `[[beat: id]]`. The numbering is
+PAM's own (`pam_markers.py`). Make the review copy from the same
+`.fountain` file the film was compiled from (in a PAM project,
+`source/script.fountain`), or the line numbers will not match the slate.
 
 ## 6. What the output does and does not contain
 
