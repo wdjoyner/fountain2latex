@@ -51,6 +51,7 @@ pdflatex -interaction=nonstopmode input.tex   # run twice to fix page numbers
 | `--strip-pam` | Write a Fountain file with the PAM annotations removed, and exit (no LaTeX) |
 | `--strip-comments` | Write a Fountain file with every note and boneyard removed, and exit (no LaTeX) |
 | `--pam-tag KEY` | With `--strip-pam`: treat `[[ KEY: ... ]]` as a PAM annotation too (repeatable) |
+| `--markers` | Write a review copy, `STEM_review.tex`: the same pages with line numbers, scene and shot numbers and beat ids in the left margin |
 
 ---
 
@@ -111,6 +112,56 @@ This is standard Fountain, for reading, for editors such as Highland or Fade In,
 A note counts as a PAM annotation when it begins with one of these keys followed by a colon, in upper or lower case: `BEAT`, `CAMERA`, `CAPTION`, `CHARACTER`, `FOCUS`, `KIND`, `LIGHTING`, `MOOD`, `NEGATIVE`, `PHONE`, `PRODUCTION NOTE`, `SCENE POPULATION`, `SOUND`. Add another with `--pam-tag KEY`.
 
 Lines that hold no comment are copied exactly. Where a comment is cut from a line, the space that went with it goes too, and a comment paragraph takes one of its two surrounding blank lines with it. Stripping a file twice gives the same result as stripping it once.
+
+### Review copy: a PDF to read beside a PAM review video
+
+A PAM review video (`pam_markers.py`, the `_review.mp4` file) has a slate along the bottom that says where the film is in the script:
+
+```
+Scene 3 · shot 03 · s02_stops · line 219
+```
+
+`--markers` makes a PDF in which that can be found.
+
+```bash
+python fountain2latex.py script.fountain --markers
+# writes script_review.tex; script.tex is not touched
+
+pdflatex -interaction=nonstopmode script_review.tex
+pdflatex -interaction=nonstopmode script_review.tex
+```
+
+The review copy has the same pages as the ordinary PDF: every word is on the same page, in the same place. What it adds is in the left margin, in small gray type:
+
+```
+          Scene 3  205 | EXT. PALACE TERRACE OF MOAB - NEXT DAY
+          shot 01  207 |
+      s02_opening  209 | On the first hill, seven stone altars send greasy
+                       | barbecue smoke into the sky. ...
+          shot 03  217 |
+        s02_stops  219 | She stops at the taxi stand. Balaam dismounts.
+          shot 04  221 |
+ s02_climbs_steps  223 | Over the Donkey's ears: Balaam climbs the terrace
+                       | steps and bows. ...
+```
+
+(From The Donkey and Balaam; some lines left out.)
+
+| In the margin | What it is |
+|---------------|-----------|
+| The number | The line of the `.fountain` file this line of the page comes from |
+| `Scene 3` | The third scene heading of the file |
+| `shot 03` | The third line of that scene with a `[[ CAMERA: ... ]]` note. A CAMERA note usually has a line to itself, which does not print, so its marker stands in the blank line above the next line that does |
+| `s02_stops` | The id of a `[[beat: ...]]` note on that line |
+
+Scenes, shots and lines are counted exactly as `pam_markers.py` counts them, so the slate and the page agree. Two things to know:
+
+- Make the review copy from the same `.fountain` file the film was compiled from. In a PAM project that is `source/script.fountain`. If the script has been edited since the film was rendered, the line numbers have moved.
+- The slate shows the line of whatever is most particular on screen: the line being spoken if there is one, else the beat's line, else the CAMERA note's, else the scene heading's. All four are numbered in the margin.
+
+Less common cases: a note that does not print and has no blank line above the next printed line (a beat note between a character cue and the speech) is named beside that next line with its own number in brackets, as in `s00_seatbelt(33)`. Markers after the last printed line get lines of their own at the end. Labels on lines commented out in a boneyard are counted but not shown. In dual dialogue, the right-hand column's markers are in the right margin.
+
+Each page's header names the file the numbers refer to.
 
 ---
 
@@ -416,6 +467,12 @@ python -m unittest discover -s tests -v
 ```
 
 The comment-stripping tests need only Python. The conversion tests are skipped if screenplain is not installed, and the tests that compile a PDF are skipped if `pdflatex` is not found. Among other things they check that adding annotations to a screenplay leaves the LaTeX unchanged, that stripping twice equals stripping once, and that no page ends on a character cue or a scene heading.
+
+One group of tests checks the review copy against PAM itself: it builds the markers of every film project in a PAM checkout with PAM's own code and checks that each is on the page with the same label and line number. It runs if a checkout of [pam](https://github.com/wdjoyner/pam) is in a folder named `pam` beside this repository, or where `PAM_DIR` points, and is skipped otherwise:
+
+```bash
+PAM_DIR=~/Projects/pam python -m unittest discover -s tests -v
+```
 
 ---
 
