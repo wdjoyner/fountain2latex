@@ -286,7 +286,7 @@ This package follows the US film-industry standard for screenplays: **12pt Couri
 
 ### Page breaks
 
-A scene heading, a character cue and a parenthetical always stay on the same page as the text that follows them. A paragraph (an action paragraph or a speech) is never split across two pages; if it does not fit at the foot of a page, the whole paragraph moves to the next one. Long speeches are not continued with (MORE) and (CONT'D).
+A scene heading, a character cue and a parenthetical always stay on the same page as the text that follows them. A paragraph (an action paragraph or a speech) is not split across two pages; if it does not fit at the foot of a page, the whole paragraph moves to the next one. Only a paragraph longer than a page is split. Long speeches are not continued with (MORE) and (CONT'D).
 
 ---
 
@@ -306,7 +306,9 @@ Key macros:
 \newcommand{\Centered}[1]{...}    % Centered text
 ```
 
-All spacing is controlled by explicit `\vspace` values within these macros — there is no `parskip` magic. To adjust spacing, change the relevant `\vspace` value directly. For example, to increase space before each character block, change `\vspace{8pt}` in `\Character`. To adjust the dialogue column width, change the `\hspace` indent and the `\parbox` width in `\Dialogue` together — they must be consistent to keep the right edge aligned.
+All spacing is controlled by explicit `\vspace` values within these macros — there is no `parskip` magic. To adjust spacing, change the relevant `\vspace` value directly. For example, to increase space before each character block, change `\vspace{8pt}` in `\Character`; to put more space between action paragraphs, change `\vspace{4pt}` in `\Action`.
+
+Action and dialogue are set by a helper macro, `\ScreenBlock{left indent}{right indent}{text}`, as ordinary paragraphs. Each `\vspace` value is therefore exactly the extra space on the page, whether a block has one line or ten. To adjust the dialogue column, change the two indents in `\Dialogue` (`\ScreenBlock{1in}{1in}{#1}`).
 
 ---
 

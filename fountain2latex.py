@@ -29,8 +29,9 @@ of LaTeX; they need only the standard library, not screenplain:
     python fountain2latex.py input.fountain --strip-pam        # drop PAM annotations only
     python fountain2latex.py input.fountain --strip-comments   # drop every note and boneyard
 
-Known limits: a paragraph is never split across two pages, and a long
-speech is not continued with (MORE) / (CONT'D). A character cue, a
+Known limits: a paragraph is not split across two pages unless it is
+longer than a page, and a long speech is not continued with (MORE) /
+(CONT'D). A character cue, a
 parenthetical and a scene heading do stay with the text that follows them.
 
 written March 2026 - claude (mostly) and wdj (for sneaky latex spacing)
@@ -366,10 +367,27 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
   \nobreak\vspace{4pt}%
 }
 
+% One block of screenplay text: #1 = left indent, #2 = right indent,
+% #3 = the text. It is an ordinary paragraph, not a \parbox, so every line
+% sits on the normal line grid and the \vspace values in the macros below
+% are exactly the extra space you get, whatever the length of the block.
+% \interlinepenalty keeps a block on one page (a block longer than a page
+% is still split).
+\newcommand{\ScreenBlock}[3]{%
+  \par
+  \begingroup
+    \raggedright
+    \leftskip=#1\relax
+    \advance\rightskip by #2\relax
+    \interlinepenalty=9999
+    \noindent #3\par
+  \endgroup
+}
+
 % Action paragraph
 \newcommand{\Action}[1]{%
   \vspace{4pt}%
-  \noindent\parbox{\textwidth}{\raggedright #1}\par%
+  \ScreenBlock{0pt}{0pt}{#1}%
 }
 
 % Centered action
@@ -386,7 +404,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 }
 
 \newcommand{\Dialogue}[1]{%
-  \noindent\hspace{1in}\parbox{\dimexpr\textwidth - 2in}{\raggedright #1}\par%
+  \ScreenBlock{1in}{1in}{#1}%
   \vspace{6pt}%
 }
 
@@ -397,8 +415,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 }
 
 % Dual dialogue: same elements, with indents sized to a half-page column
-% (inside multicols, \linewidth is the column width). [t] aligns the two
-% columns by their first lines rather than their vertical centers.
+% (inside multicols the line width is the column width).
 \setlength{\columnsep}{0.3in}
 \raggedcolumns  % don't stretch the shorter column to match the taller one
 \newcommand{\DualCharacter}[1]{%
@@ -408,13 +425,13 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 }
 
 \newcommand{\DualDialogue}[1]{%
-  \noindent\parbox[t]{\linewidth}{\raggedright #1}\par%
+  \ScreenBlock{0pt}{0pt}{#1}%
   \vspace{6pt}%
 }
 
 \newcommand{\DualParen}[1]{%
   \vspace{-2pt}%
-  \noindent\hspace{0.5in}\parbox[t]{\dimexpr\linewidth - 0.5in}{\raggedright (#1)}\par%
+  \ScreenBlock{0.5in}{0pt}{(#1)}%
   \nobreak\vspace{2pt}%
 }
 

@@ -453,6 +453,64 @@ class CompileTests(unittest.TestCase):
                      'build seven altars.\n\n'
                      'CHUBUKOV\nOurs!\nOurs, I say!\n\nLOMOV ^\nMine!\n')
 
+    def line_tops(self, pdf):
+        """[(top of line in points, text of line)] for page 1 of `pdf`."""
+        import html
+        import re
+        xml = subprocess.run(
+            ['pdftotext', '-bbox-layout', '-l', '1', str(pdf), '-'],
+            capture_output=True, text=True).stdout
+        lines = []
+        for m in re.finditer(r'<line [^>]*yMin="([\d.]+)"[^>]*>(.*?)</line>',
+                             xml, re.S):
+            words = re.findall(r'<word[^>]*>(.*?)</word>', m.group(2))
+            lines.append((float(m.group(1)), html.unescape(' '.join(words))))
+        return sorted(lines)
+
+    @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
+    def test_spacing_does_not_depend_on_the_length_of_a_block(self):
+        # The distance from one element to the next must be the same
+        # whether a block has one line or several.
+        long_text = ' '.join(['Many words go on here to fill the lines.'] * 6)
+        pdf = self.compile(
+            'CUEONE\nShort.\n\n'
+            'CUETWO\n' + long_text + '\n\n'
+            'CUETHREE\nShort again.\n\n'
+            'Actone.\n\n'
+            'Acttwo. ' + long_text + '\n\n'
+            'Actthree.\n\n'
+            'Actfour.\n\n'
+            'CUEFOUR\nLast.\n', name='spacing')
+        lines = self.line_tops(pdf)
+        first_words = [text.split()[0].rstrip('.') for _, text in lines]
+
+        def index(word):
+            self.assertEqual(first_words.count(word), 1, word)
+            return first_words.index(word)
+
+        def drop_after(word):
+            """Distance from the line starting with `word` to the next line."""
+            return lines[index(word) + 1][0] - lines[index(word)][0]
+
+        def gap_before(word):
+            """Distance from the line above to the line starting with `word`."""
+            return lines[index(word)][0] - lines[index(word) - 1][0]
+
+        # character cue -> first line of its speech
+        self.assertAlmostEqual(drop_after('CUEONE'), drop_after('CUETWO'), delta=0.3)
+        # end of a speech -> next cue (after a 1-line and a multi-line speech)
+        self.assertAlmostEqual(gap_before('CUETWO'), gap_before('CUETHREE'), delta=0.3)
+        # action paragraph -> action paragraph
+        self.assertAlmostEqual(gap_before('Acttwo'), gap_before('Actthree'), delta=0.3)
+        self.assertAlmostEqual(gap_before('Actthree'), gap_before('Actfour'), delta=0.3)
+        # and a paragraph gap is wider than the line spacing inside one
+        self.assertGreater(gap_before('Actfour'), drop_after('Acttwo') + 2)
+
+    def test_block_longer_than_a_page_is_split(self):
+        long_text = ' '.join('Sentence number %d of a very long paragraph.' % i
+                             for i in range(150))
+        self.compile('Short.\n\n' + long_text + '\n\nALICE\n' + long_text + '\n')
+
     @unittest.skipUnless(shutil.which('pdftotext'), 'pdftotext is not installed')
     def test_no_cue_or_heading_left_at_the_foot_of_a_page(self):
         # 150 short scenes; every possible page position gets exercised.
