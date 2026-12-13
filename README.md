@@ -3,6 +3,8 @@ This python program uses screenplain (www.screenplain.com, also on gitbub) to he
 
 It uses [screenplain](https://github.com/vilcans/screenplain) as its Fountain parser, so it inherits screenplain's battle-tested handling of the Fountain spec. The LaTeX renderer is custom, giving you a fully editable `.tex` file you can diff, version-control, and customize.
 
+It also reads **Fountain++**, that is, Fountain carrying [PAM](https://github.com/wdjoyner/pam) animation annotations such as `[[ CAMERA: ... ]]` and `[[beat: id]]`, and can write a copy of such a screenplay with the annotations taken out. See [Fountain++](#fountain-pam-annotations) below.
+
 ---
 
 ## Requirements
@@ -46,6 +48,69 @@ pdflatex -interaction=nonstopmode input.tex   # run twice to fix page numbers
 | `--no-title-page` | Suppress title page generation |
 | `--scene-numbers` | Print scene numbers in scene headings |
 | `--debug-ast` | Dump the parsed element list to stdout and exit (useful for diagnosing parse issues) |
+| `--strip-pam` | Write a Fountain file with the PAM annotations removed, and exit (no LaTeX) |
+| `--strip-comments` | Write a Fountain file with every note and boneyard removed, and exit (no LaTeX) |
+| `--pam-tag KEY` | With `--strip-pam`: treat `[[ KEY: ... ]]` as a PAM annotation too (repeatable) |
+
+---
+
+## Fountain++ (PAM annotations)
+
+A Fountain++ screenplay is an ordinary Fountain screenplay whose notes carry instructions for PAM:
+
+```
+[[ CHARACTER: name=donkey type=quadruped gender=female build=donkey ]]
+
+EXT. VINEYARD ROAD - DAY
+
+[[ CAMERA: FRAMING=medium | SUBJECT=Donkey ]]
+
+The Donkey stops dead. Her ears go flat. [[beat: s00_stops]]
+
+DONKEY
+Buckle your seatbelt, Mr. Balaam.
+```
+
+Nothing special is needed to convert it. Before the screenplay is parsed, every `[[note]]` and `/* boneyard */` is removed, a whole line at a time where the line held nothing else. So an annotation never prints and never takes up space, wherever it stands: in a run of several lines, in a paragraph of its own, over several lines, at the end of a sentence, or directly above a character cue. The PDF is the same as it would be with no annotations at all.
+
+### Cleaning a Fountain++ file
+
+Two options write a Fountain file instead of LaTeX. They need only Python's standard library (not screenplain, not LaTeX), and they never change the input file.
+
+```bash
+python fountain2latex.py script.fountain --strip-pam
+# writes script_clean.fountain
+
+python fountain2latex.py script.fountain --strip-comments
+# writes script_no_comments.fountain
+```
+
+Use `-o` to choose another name, or `-o -` to write to standard output.
+
+| In the screenplay | `--strip-pam` | `--strip-comments` |
+|-------------------|---------------|--------------------|
+| `[[ CHARACTER: ... ]]`, `[[ CAMERA: ... ]]`, `[[beat: ...]]` and the other PAM annotations | removed | removed |
+| Other notes, such as `[[Reminder: revise dialogue]]` | kept | removed |
+| Boneyard, `/* commented-out scene */` | kept | removed |
+| Sections (`# Act One`) and synopses (`= ...`) | kept | kept |
+| Title page, dialogue, action, page breaks (`===`) | kept | kept |
+
+The result for the example above, with either option:
+
+```
+EXT. VINEYARD ROAD - DAY
+
+The Donkey stops dead. Her ears go flat.
+
+DONKEY
+Buckle your seatbelt, Mr. Balaam.
+```
+
+This is standard Fountain, for reading, for editors such as Highland or Fade In, or for a review without the animation instructions in the way. Keep the annotated file as the master copy and generate the clean file, the LaTeX and the PDF from it.
+
+A note counts as a PAM annotation when it begins with one of these keys followed by a colon, in upper or lower case: `BEAT`, `CAMERA`, `CAPTION`, `CHARACTER`, `FOCUS`, `KIND`, `LIGHTING`, `MOOD`, `NEGATIVE`, `PHONE`, `PRODUCTION NOTE`, `SCENE POPULATION`, `SOUND`. Add another with `--pam-tag KEY`.
+
+Lines that hold no comment are copied exactly. Where a comment is cut from a line, the space that went with it goes too, and a comment paragraph takes one of its two surrounding blank lines with it. Stripping a file twice gives the same result as stripping it once.
 
 ---
 
@@ -169,6 +234,17 @@ She holds the document marked **DISPUTED**.
 ===
 ```
 
+### Line breaks in dialogue and action
+
+A line break inside a speech or an action paragraph is kept. A speech written on three lines is set as one block with three lines, and the space after a speech is added once, at its end.
+
+```
+BALAAM
+Look over there.
+On that hill,
+build seven altars.
+```
+
 ### Notes and boneyard (stripped from output)
 
 ```
@@ -177,6 +253,8 @@ She holds the document marked **DISPUTED**.
 /* This entire block is commented out
    and will not appear in output */
 ```
+
+A note may run over several lines, but not over a blank line. See [Fountain++](#fountain-pam-annotations) for notes that carry PAM annotations.
 
 ### Sections (stripped from output)
 
@@ -205,6 +283,10 @@ This package follows the US film-industry standard for screenplays: **12pt Couri
 | Parentheticals | Indented 1.75in from left margin |
 | Transitions | Flush right |
 | Page numbers | Upper right |
+
+### Page breaks
+
+A scene heading, a character cue and a parenthetical always stay on the same page as the text that follows them. A paragraph (an action paragraph or a speech) is never split across two pages; if it does not fit at the foot of a page, the whole paragraph moves to the next one. Long speeches are not continued with (MORE) and (CONT'D).
 
 ---
 
@@ -309,6 +391,18 @@ If a character name is not being recognized (e.g. it contains lowercase letters)
 (in a whisper)
 He came to propose.
 ```
+
+---
+
+## Tests
+
+The regression tests are in `tests/`. Run them from the top of the repository:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The comment-stripping tests need only Python. The conversion tests are skipped if screenplain is not installed, and the tests that compile a PDF are skipped if `pdflatex` is not found. Among other things they check that adding annotations to a screenplay leaves the LaTeX unchanged, that stripping twice equals stripping once, and that no page ends on a character cue or a scene heading.
 
 ---
 

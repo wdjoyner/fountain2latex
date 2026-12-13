@@ -21,7 +21,17 @@ Compile output with:
     pdflatex -interaction=nonstopmode output.tex
     pdflatex -interaction=nonstopmode output.tex   # second pass fixes page numbers
 
-TODO: Fix mid-dialog-block page cuts.
+Fountain++ (Fountain with PAM annotations such as [[ CAMERA: ... ]] and
+[[beat: id]]) is accepted as input: every note and boneyard comment is
+removed before the screenplay is parsed, so annotations never print and
+never take up space. Two more modes write a cleaned Fountain file instead
+of LaTeX; they need only the standard library, not screenplain:
+    python fountain2latex.py input.fountain --strip-pam        # drop PAM annotations only
+    python fountain2latex.py input.fountain --strip-comments   # drop every note and boneyard
+
+Known limits: a paragraph is never split across two pages, and a long
+speech is not continued with (MORE) / (CONT'D). A character cue, a
+parenthetical and a scene heading do stay with the text that follows them.
 
 written March 2026 - claude (mostly) and wdj (for sneaky latex spacing)
 
@@ -30,13 +40,16 @@ written March 2026 - claude (mostly) and wdj (for sneaky latex spacing)
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterable, List, Optional, Tuple
 
 # ---------------------------------------------------------------------------
-# screenplain imports — fail early with a helpful message
+# screenplain imports. The --strip-pam and --strip-comments modes must work
+# without screenplain, so a missing install is reported only when a
+# conversion to LaTeX is actually asked for (see main()).
 # ---------------------------------------------------------------------------
 try:
     from screenplain.parsers.fountain import parse as sp_parse
@@ -45,13 +58,200 @@ try:
         Transition, Section, PageBreak,
     )
     from screenplain.richstring import RichString, Segment, Bold, Italic, Underline
+    _HAVE_SCREENPLAIN = True
 except ImportError:
-    print(
-        "Error: screenplain is not installed.\n"
-        "Install it with:  pip install screenplain",
-        file=sys.stderr,
-    )
-    sys.exit(1)
+    _HAVE_SCREENPLAIN = False
+
+_NO_SCREENPLAIN_MESSAGE = (
+    "Error: screenplain is not installed.\n"
+    "Install it with:  pip install screenplain"
+)
+
+
+# =============================================================================
+# FOUNTAIN++ PREPROCESSOR (standard library only)
+# =============================================================================
+#
+# Fountain has two kinds of non-printing comment:
+#
+#     [[ a note ]]            may run over several lines, but not over a
+#                             blank line
+#     /* boneyard */          may run over anything
+#
+# Fountain++ is ordinary Fountain whose notes carry instructions for PAM
+# (https://github.com/wdjoyner/pam), for example
+#
+#     [[ CHARACTER: name=donkey type=quadruped ]]
+#     [[ CAMERA: FRAMING=medium | SUBJECT=Donkey ]]
+#     The Donkey stops dead. [[beat: s00_stops]]
+#
+# screenplain removes the text of a note but keeps the line it stood on.
+# Left alone, a run of annotation lines turns into an empty paragraph,
+# and an annotation line directly above a character cue or below a scene
+# heading stops that cue or heading from being recognized. So comments are
+# removed here first, a whole line at a time where the line held nothing
+# else, and screenplain only ever sees clean Fountain.
+
+# Keys of the notes PAM reads (the list in the fountain2pam.py docstring,
+# plus FOCUS). A key is matched without regard to case and must be followed
+# by a colon. Add more with --pam-tag.
+PAM_TAGS: Tuple[str, ...] = (
+    'BEAT', 'CAMERA', 'CAPTION', 'CHARACTER', 'FOCUS', 'KIND', 'LIGHTING',
+    'MOOD', 'NEGATIVE', 'PHONE', 'PRODUCTION NOTE', 'SCENE POPULATION',
+    'SOUND',
+)
+
+_EOL = r'(?:\r\n|\n|\r)'
+_BONEYARD_RE = re.compile(r'/\*.*?\*/', re.DOTALL)
+# A note: "[[", then anything up to the first "]]", never crossing a blank
+# line (an empty line, or one holding a single space, as in screenplain).
+_NOTE_RE = re.compile(
+    r'\[\[(?:(?!\]\])(?!' + _EOL + r' ?' + _EOL + r')[\s\S])*\]\]'
+)
+_NOTE_KEY_RE = re.compile(r'\[\[\s*([^:\[\]]+?)\s*:')
+_EOL_SPLIT_RE = re.compile(r'(\r\n|\n|\r)')
+
+
+def _is_blank_line(body: str) -> bool:
+    """True for a line that separates paragraphs (screenplain's rule)."""
+    return body in ('', ' ')
+
+
+def _normalize_tag(tag: str) -> str:
+    return ' '.join(tag.upper().split())
+
+
+def _is_pam_note(note: str, tags: Iterable[str]) -> bool:
+    """True if `note` ("[[ KEY: ... ]]") has one of the PAM keys in `tags`."""
+    match = _NOTE_KEY_RE.match(note)
+    return bool(match) and _normalize_tag(match.group(1)) in tags
+
+
+def _remove_spans(text: str, spans: List[Tuple[int, int]]) -> str:
+    """Delete the character ranges `spans` from `text` and tidy up.
+
+    * A line left with nothing but white space is deleted outright, line
+      ending included, so it cannot turn into an empty paragraph.
+    * Where a comment sat between two spaces, or at either end of a line,
+      the space that went with it is removed too ("stops. [[beat: x]]"
+      becomes "stops."). Lines with no comment on them are never altered.
+    * A comment paragraph that stood between two blank lines takes one of
+      the blank lines with it.
+    """
+    if not spans:
+        return text
+
+    # Cut the text into kept fragments; None marks a place something was cut.
+    fragments: List[Optional[str]] = []
+    pos = 0
+    for start, end in spans:
+        fragments.append(text[pos:start])
+        fragments.append(None)
+        pos = end
+    fragments.append(text[pos:])
+
+    # Regroup into lines. A line ending that was inside a comment is gone,
+    # so one line here may be the two ends of several lines of the source.
+    lines: List[Tuple[str, str, bool]] = []   # (body, line ending, deleted?)
+    current: List[Optional[str]] = []
+
+    def finish_line(eol: str) -> None:
+        if None not in current:
+            lines.append((''.join(current), eol, False))   # untouched line
+        else:
+            body = _join_around_cuts(current)
+            deleted = not body.strip()
+            lines.append((body, eol, deleted))
+        current.clear()
+
+    for fragment in fragments:
+        if fragment is None:
+            current.append(None)
+            continue
+        pieces = _EOL_SPLIT_RE.split(fragment)
+        for i in range(0, len(pieces) - 1, 2):
+            current.append(pieces[i])
+            finish_line(pieces[i + 1])
+        current.append(pieces[-1])
+    finish_line('')
+
+    out: List[str] = []
+    previous_blank = True          # the start of the file counts as blank
+    swallow_blank = False
+    for body, eol, deleted in lines:
+        if deleted:
+            swallow_blank = swallow_blank or previous_blank
+            continue
+        if swallow_blank and _is_blank_line(body) and eol:
+            swallow_blank = False
+            continue
+        swallow_blank = False
+        out.append(body + eol)
+        previous_blank = _is_blank_line(body)
+    return ''.join(out)
+
+
+def _join_around_cuts(fragments: List[Optional[str]]) -> str:
+    """Join the kept fragments of one line, closing the gaps the cuts left."""
+    out = ''
+    after_cut = False
+    for fragment in fragments:
+        if fragment is None:
+            after_cut = True
+            continue
+        if after_cut and fragment:
+            if (not out or out[-1] in ' \t') and fragment[0] in ' \t':
+                fragment = fragment.lstrip(' \t')
+            after_cut = False
+        out += fragment
+    if after_cut:                  # the line ended with a comment
+        out = out.rstrip(' \t')
+    return out
+
+
+def _strip_once(source: str, pam_only: bool, tags: frozenset) -> str:
+    boneyards = [m.span() for m in _BONEYARD_RE.finditer(source)]
+    if pam_only:
+        # Boneyards stay, and so does any annotation commented out in one.
+        spans = [
+            m.span() for m in _NOTE_RE.finditer(source)
+            if _is_pam_note(m.group(), tags)
+            and not any(b0 < m.end() and m.start() < b1 for b0, b1 in boneyards)
+        ]
+        return _remove_spans(source, spans)
+    # As in screenplain: boneyards go first, then notes are looked for in
+    # what is left.
+    source = _remove_spans(source, boneyards)
+    return _remove_spans(source, [m.span() for m in _NOTE_RE.finditer(source)])
+
+
+def _strip(source: str, pam_only: bool, tags: Iterable[str]) -> str:
+    tags = frozenset(_normalize_tag(t) for t in tags)
+    # Repeat until nothing changes, so that stripping twice always gives
+    # the same text as stripping once.
+    while True:
+        stripped = _strip_once(source, pam_only, tags)
+        if stripped == source:
+            return stripped
+        source = stripped
+
+
+def strip_pam(source: str, extra_tags: Iterable[str] = ()) -> str:
+    """Remove PAM annotations from Fountain++ text; keep everything else.
+
+    Ordinary notes ("[[Reminder: revise dialogue]]") and boneyards are
+    kept, as are sections, synopses, the title page and page breaks.
+    """
+    return _strip(source, True, PAM_TAGS + tuple(extra_tags))
+
+
+def strip_comments(source: str) -> str:
+    """Remove every [[note]] and /* boneyard */ from Fountain text.
+
+    Sections, synopses, the title page and page breaks are kept. This is
+    also what the LaTeX conversion runs on its input before parsing.
+    """
+    return _strip(source, False, ())
 
 
 # =============================================================================
@@ -103,9 +303,26 @@ def richstring_to_latex(rs: RichString) -> str:
     return ''.join(parts)
 
 
+def _join_latex_lines(texts: List[str]) -> str:
+    """Join already-converted lines with LaTeX line breaks.
+
+    Empty lines at either end are dropped: a "\\\\" with no text before it
+    stops pdflatex ("There's no line here to end"), and one with no text
+    after it adds a stray blank line. An empty line in the middle (Fountain
+    keeps one where the source line holds two spaces) is set as a real
+    blank line.
+    """
+    texts = list(texts)
+    while texts and not texts[0].strip():
+        texts.pop(0)
+    while texts and not texts[-1].strip():
+        texts.pop()
+    return r'\\'.join(t if t.strip() else r'\mbox{}' for t in texts)
+
+
 def rich_lines_to_latex(lines) -> str:
     """Join a list of RichStrings with LaTeX line breaks."""
-    return r'\\'.join(richstring_to_latex(ln) for ln in lines)
+    return _join_latex_lines([richstring_to_latex(ln) for ln in lines])
 
 
 def plain_escape(text: str) -> str:
@@ -139,11 +356,14 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 
 %% ---- Screenplay macros ----
 
+% \nobreak after a scene heading, a character cue and a parenthetical keeps
+% each on the same page as the text that follows it.
+
 % Scene heading
 \newcommand{\Scene}[1]{%
   \vspace{12pt}%
   \noindent\textbf{#1}\par%
-  \vspace{4pt}%
+  \nobreak\vspace{4pt}%
 }
 
 % Action paragraph
@@ -162,7 +382,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 \newcommand{\Character}[1]{%
   \vspace{8pt}%
   \noindent\hspace{2.5in}#1\par%
-  \vspace{2pt}%
+  \nobreak\vspace{2pt}%
 }
 
 \newcommand{\Dialogue}[1]{%
@@ -173,7 +393,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 \newcommand{\Paren}[1]{%
   \vspace{-2pt}%
   \noindent\hspace{1.75in}(#1)\par%
-  \vspace{2pt}%
+  \nobreak\vspace{2pt}%
 }
 
 % Dual dialogue: same elements, with indents sized to a half-page column
@@ -184,7 +404,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 \newcommand{\DualCharacter}[1]{%
   \vspace{8pt}%
   \noindent\hspace{0.9in}#1\par%
-  \vspace{2pt}%
+  \nobreak\vspace{2pt}%
 }
 
 \newcommand{\DualDialogue}[1]{%
@@ -195,7 +415,7 @@ _PREAMBLE = r"""\documentclass[12pt,letterpaper]{article}
 \newcommand{\DualParen}[1]{%
   \vspace{-2pt}%
   \noindent\hspace{0.5in}\parbox[t]{\dimexpr\linewidth - 0.5in}{\raggedright (#1)}\par%
-  \vspace{2pt}%
+  \nobreak\vspace{2pt}%
 }
 
 % Transition (flush right)
@@ -303,6 +523,10 @@ def _render_slug(el: Slug, scene_numbers: bool) -> str:
 
 def _render_action(el: Action) -> str:
     text = rich_lines_to_latex(el.lines)
+    if not text:
+        # Nothing printable (for example a paragraph that held only
+        # notes): emit nothing instead of an empty \Action{}.
+        return ''
     if el.centered:
         return r'\Centered{' + text + r'}'
     return r'\Action{' + text + r'}'
@@ -311,19 +535,33 @@ def _render_action(el: Action) -> str:
 def _render_dialog(el: Dialog, dual: bool = False) -> str:
     """Render a Dialog block: character name + blocks of dialogue/parens.
 
+    Consecutive lines of speech go into ONE \\Dialogue, with a line break
+    where the source has one, so the space the macro leaves after a speech
+    is added once and not after every source line.
+
     With dual=True, use the \\Dual* macros, whose indents fit a half-page
     column instead of the full text width.
     """
     prefix = 'Dual' if dual else ''
     parts = ['\\' + prefix + 'Character{' + richstring_to_latex(el.character) + '}']
+    speech: List[str] = []
+
+    def flush_speech() -> None:
+        text = _join_latex_lines(speech)
+        if text:
+            parts.append('\\' + prefix + 'Dialogue{' + text + '}')
+        speech.clear()
+
     for is_paren, line in el.blocks:
         text = richstring_to_latex(line)
         if is_paren:
+            flush_speech()
             # strip surrounding parens screenplain leaves in the text
             inner = text.lstrip('(').rstrip(')')
             parts.append('\\' + prefix + 'Paren{' + inner + '}')
         else:
-            parts.append('\\' + prefix + 'Dialogue{' + text + '}')
+            speech.append(text)
+    flush_speech()
     return '\n'.join(parts)
 
 
@@ -438,13 +676,86 @@ def _dump_ast(screenplay: Screenplay) -> None:
 # CLI
 # =============================================================================
 
+def parse_fountain(source: str) -> Screenplay:
+    """Parse Fountain or Fountain++ text into a screenplain Screenplay.
+
+    Notes and boneyards are removed first (see strip_comments), so they can
+    never reach the printed page or disturb the parse.
+    """
+    return sp_parse(io.StringIO(strip_comments(source)))
+
+
+def fountain_to_latex(source: str, **options) -> str:
+    """Fountain or Fountain++ text in, LaTeX out. Options as render_latex."""
+    return render_latex(parse_fountain(source), **options)
+
+
+def _write_stripped(args, src: Path, source: str) -> int:
+    """The --strip-pam / --strip-comments modes: write clean Fountain."""
+    if args.strip_pam:
+        text = strip_pam(source, args.pam_tags)
+        suffix = '_clean'
+    else:
+        text = strip_comments(source)
+        suffix = '_no_comments'
+
+    if args.output == '-':
+        sys.stdout.write(text)
+        return 0
+
+    dst = Path(args.output) if args.output else src.with_name(
+        src.stem + suffix + '.fountain')
+    if dst.resolve() == src.resolve():
+        print(
+            f'Error: refusing to overwrite the input file: {src}\n'
+            'Give a different name with -o.',
+            file=sys.stderr,
+        )
+        return 1
+    try:
+        with dst.open('w', encoding='utf-8', newline='') as fh:
+            fh.write(text)
+    except OSError as e:
+        print(f'Error writing {dst}: {e}', file=sys.stderr)
+        return 1
+    print(f'Written: {dst}')
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         prog='fountain2latex',
-        description='Convert a Fountain screenplay to LaTeX (uses screenplain parser).',
+        description='Convert a Fountain or Fountain++ screenplay to LaTeX '
+                    '(uses screenplain parser), or write a copy of it with '
+                    'the comments removed.',
     )
     ap.add_argument('input', help='Input .fountain file')
-    ap.add_argument('-o', '--output', help='Output .tex file (default: same stem)')
+    ap.add_argument(
+        '-o', '--output',
+        help='Output file (default: same stem, .tex). With --strip-pam the '
+             'default is STEM_clean.fountain, with --strip-comments '
+             'STEM_no_comments.fountain; "-" writes those to standard output.',
+    )
+    strip = ap.add_mutually_exclusive_group()
+    strip.add_argument(
+        '--strip-pam', dest='strip_pam',
+        action='store_true', default=False,
+        help='Write Fountain with the PAM annotations removed '
+             '([[ CAMERA: ... ]], [[beat: id]], ...) and exit; ordinary '
+             'notes and boneyards are kept. No LaTeX is produced.',
+    )
+    strip.add_argument(
+        '--strip-comments', dest='strip_comments',
+        action='store_true', default=False,
+        help='Write Fountain with every [[note]] and /* boneyard */ removed '
+             'and exit. No LaTeX is produced.',
+    )
+    ap.add_argument(
+        '--pam-tag', dest='pam_tags', action='append', default=[],
+        metavar='KEY',
+        help='With --strip-pam: also treat [[ KEY: ... ]] as a PAM '
+             'annotation (repeatable). Built in: ' + ', '.join(PAM_TAGS) + '.',
+    )
     ap.add_argument('--title', help='Override title')
     ap.add_argument('--author', help='Override author')
     ap.add_argument('--draft-date', dest='draft_date', help='Override draft date')
@@ -471,8 +782,22 @@ def main() -> int:
         return 1
 
     try:
-        with src.open(encoding='utf-8') as fh:
-            screenplay = sp_parse(fh)
+        # newline='' keeps the file's own line endings for the strip modes.
+        with src.open(encoding='utf-8', newline='') as fh:
+            source = fh.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f'Error reading {src}: {e}', file=sys.stderr)
+        return 1
+
+    if args.strip_pam or args.strip_comments:
+        return _write_stripped(args, src, source)
+
+    if not _HAVE_SCREENPLAIN:
+        print(_NO_SCREENPLAIN_MESSAGE, file=sys.stderr)
+        return 1
+
+    try:
+        screenplay = parse_fountain(source)
     except Exception as e:
         print(f'Parse error: {e}', file=sys.stderr)
         return 2
@@ -495,6 +820,10 @@ def main() -> int:
         return 3
 
     dst = Path(args.output) if args.output else src.with_suffix('.tex')
+    if dst.resolve() == src.resolve():
+        print(f'Error: refusing to overwrite the input file: {src}',
+              file=sys.stderr)
+        return 1
     try:
         dst.write_text(tex, encoding='utf-8')
     except OSError as e:

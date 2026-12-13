@@ -1,0 +1,51 @@
+Title: The Donkey and Balaam
+Author: David Joyner
+Draft date: test fixture
+Notes: Fountain++ test fixture for fountain2latex, adapted from the opening of the short.
+
+[[ CHARACTER: name=balak type=human gender=male build=narrow scale=0.65 label=Balak ]]
+[[ CHARACTER: name=balaam type=human gender=male build=medium scale=0.80 label=Balaam ]]
+[[ CHARACTER: name=zophar type=human gender=male build=broad scale=0.95 label=Zophar ]]
+[[ CHARACTER: name=kemuel type=human gender=male build=broad scale=0.95 label=Kemuel ]]
+[[ CHARACTER: name=guard1 type=human gender=male build=medium scale=0.80 label=Guard 1 ]]
+[[ CHARACTER: name=guard2 type=human gender=male build=medium scale=0.80 label=Guard 2 ]]
+[[ CHARACTER: name=donkey type=quadruped
+   gender=female build=donkey scale=0.60 label=Donkey ]]
+[[ CHARACTER: name=angel type=human gender=male build=medium scale=0.95 label=Angel ]]
+
+# 0. THE ROAD TO MOAB
+
+= The Donkey sees the Angel; Balaam does not.
+
+EXT. VINEYARD ROAD - DAY
+[[ CAMERA: FRAMING=wide | SUBJECT=ensemble | MOVE=static | TRANSITION=cut ]]
+
+A dusty road runs between low stone vineyard walls. A DONKEY plods along carrying BALAAM (50s), a slick Mesopotamian priest with a showroom smile. [[beat: s00_road]]
+
+[[ CAMERA: FRAMING=medium | SUBJECT=Donkey | MOVE=static | TRANSITION=cut ]]
+
+The Donkey stops dead. [[beat: s00_stops]] Her ears go flat.
+
+[[Reminder: revise this line of dialogue]]
+
+[[ CAMERA: FRAMING=close | SUBJECT=Donkey ]]
+DONKEY
+[[beat: s00_seatbelt]]
+Buckle your seatbelt, Mr. Balaam.
+
+/* Commented-out exchange:
+
+BALAAM
+Seatbelt?
+*/
+
+BALAAM
+(bouncing in the saddle)
+The road is that way!
+My foot! [[beat: s00_foot]]
+
+He smacks her rump with his wax tablet. /* was: with his hat */ She plods back onto the road.
+
+===
+
+> FADE OUT.
