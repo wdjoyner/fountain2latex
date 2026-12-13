@@ -406,6 +406,20 @@ The comment-stripping tests need only Python. The conversion tests are skipped i
 
 ---
 
+## AI agent skill
+
+`skills/fountain2latex/SKILL.md` teaches an AI coding agent (Claude Code, Codex, Cursor and others) when and how to use this program: how to find and run it, the options that exist, how to check the PDF, and what the output does not do. It follows the open [Agent Skills](https://agentskills.io) format. The skill only gives instructions; `fountain2latex.py` still does the conversion, so Python, screenplain and (for a PDF) `pdflatex` are needed as usual.
+
+Ways to use it:
+
+- Give the file to your AI assistant, or point the assistant at it in this repository.
+- Copy the `skills/fountain2latex` folder to where your agent looks for skills. For Claude Code in a project that is `.claude/skills/fountain2latex/`.
+- Use the third-party [Skills CLI](https://github.com/vercel-labs/skills), which needs Node.js: `npx skills add wdjoyner/fountain2latex`.
+
+If the command-line options change, update `SKILL.md` to match: a skill that lists options the program does not have is worse than no skill.
+
+---
+
 ## Credits
 
 - Fountain parsing by [screenplain](https://github.com/vilcans/screenplain) (Martin Vilcans), MIT license (also at screenplain.com)
